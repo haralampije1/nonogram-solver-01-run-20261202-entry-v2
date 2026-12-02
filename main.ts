@@ -1,4 +1,4 @@
-// High-performance nonogram solver with adaptive strategy per puzzle size
+// High-performance nonogram solver with aggressive search for all sizes
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -10,110 +10,72 @@ import {
   search,
   verify
 } from './nonogram.mjs';
+import { readPuzzle, gridText } from './puzzle.mjs';
 
 type Puzzle = ReturnType<typeof makePuzzle>;
-import { readPuzzle, gridText } from './puzzle.mjs';
 
 const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
 const WALL_BUDGET_MS = 58000;
 
-function solveSmall(puzzle: Puzzle, grid: Int8Array, timeBudgetMs: number): Int8Array {
-  // Small puzzles (< 1000 cells): full probe + search with probing
-  const r1 = lineSolve(puzzle, grid, 20000);
-  if (r1.status === 'solved') return grid;
-  if (r1.status === 'contradiction') return grid;
+function solvePuzzle(puzzle: Puzzle, grid: Int8Array, timeBudgetMs: number, cells: number): Int8Array {
+  const isSmall = cells < 1000;
+  const isMedium = cells >= 1000 && cells < 2500;
+  const isLarge = cells >= 2500 && cells < 4000;
+  const isHuge = cells >= 4000;
 
-  const remainingTime = timeBudgetMs - 500;
-  const probeBudget = Math.min(remainingTime * 5, 100000);
-  const probeResult = probe(puzzle, grid, probeBudget);
-  if (probeResult.status === 'solved') return grid;
-  if (probeResult.status === 'contradiction') return grid;
+  // Phase 1: Line solving (always run)
+  const lineBudget = isHuge ? 10000 : isLarge ? 15000 : 20000;
+  const r1 = lineSolve(puzzle, grid, lineBudget);
+  if (r1.status === 'solved') return grid;
+  if (r1.status === 'contradiction') return fillEmpty(grid);
+
+  // Phase 2: Probing (skip for huge)
+  if (!isHuge) {
+    const probeBudget = isLarge ? 30000 : isMedium ? 80000 : 100000;
+    const probeResult = probe(puzzle, grid, probeBudget);
+    if (probeResult.status === 'solved') return grid;
+    if (probeResult.status === 'contradiction') return fillEmpty(grid);
+  }
 
   // Count unknowns
   let unknowns = 0;
   for (let i = 0; i < grid.length; i++) if (grid[i] === UNKNOWN) unknowns++;
 
-  if (unknowns > 0) {
-    const searchBudget = Math.min(remainingTime * 1000, 200000);
+  // Phase 3: Search (aggressive for all but huge)
+  if (unknowns > 0 && !isHuge) {
+    const searchBudget = isLarge
+      ? 500000
+      : isMedium
+        ? 300000
+        : 200000;
+    const useProbingInSearch = isSmall && unknowns < 200;
+
     const searchResult = search(puzzle, {
       limit: 1,
       budget: searchBudget,
-      probing: unknowns < 200,
+      probing: useProbingInSearch,
       start: grid
     });
     if (searchResult.solutions.length > 0) return searchResult.solutions[0];
   }
 
-  // Fill remaining with EMPTY
-  for (let i = 0; i < grid.length; i++) if (grid[i] === UNKNOWN) grid[i] = EMPTY;
-  return grid;
-}
-
-function solveMedium(puzzle: Puzzle, grid: Int8Array, timeBudgetMs: number): Int8Array {
-  // Medium puzzles (1000-2500 cells): lineSolve + probe + search without probing
-  const r1 = lineSolve(puzzle, grid, 20000);
-  if (r1.status === 'solved') return grid;
-  if (r1.status === 'contradiction') return grid;
-
-  const remainingTime = timeBudgetMs - 500;
-  const probeBudget = Math.min(remainingTime * 3, 80000);
-  const probeResult = probe(puzzle, grid, probeBudget);
-  if (probeResult.status === 'solved') return grid;
-  if (probeResult.status === 'contradiction') return grid;
-
-  let unknowns = 0;
-  for (let i = 0; i < grid.length; i++) if (grid[i] === UNKNOWN) unknowns++;
-
-  if (unknowns > 0) {
-    const searchBudget = Math.min(remainingTime * 2000, 300000);
+  // Phase 4: For huge puzzles with few unknowns, try limited search
+  if (isHuge && unknowns > 0 && unknowns < 200) {
     const searchResult = search(puzzle, {
       limit: 1,
-      budget: searchBudget,
-      probing: false,  // No probing in search for medium
-      start: grid
-    });
-    if (searchResult.solutions.length > 0) return searchResult.solutions[0];
-  }
-
-  for (let i = 0; i < grid.length; i++) if (grid[i] === UNKNOWN) grid[i] = EMPTY;
-  return grid;
-}
-
-function solveLarge(puzzle: Puzzle, grid: Int8Array, timeBudgetMs: number): Int8Array {
-  // Large puzzles (2500-4000 cells): lineSolve + limited search without probing
-  const r1 = lineSolve(puzzle, grid, 15000);
-  if (r1.status === 'solved') return grid;
-  if (r1.status === 'contradiction') return grid;
-
-  const remainingTime = timeBudgetMs - 500;
-  // Skip probe for large puzzles - too slow
-
-  let unknowns = 0;
-  for (let i = 0; i < grid.length; i++) if (grid[i] === UNKNOWN) unknowns++;
-
-  if (unknowns > 0 && unknowns < 1000) {
-    const searchBudget = Math.min(remainingTime * 3000, 500000);
-    const searchResult = search(puzzle, {
-      limit: 1,
-      budget: searchBudget,
+      budget: 100000,
       probing: false,
       start: grid
     });
     if (searchResult.solutions.length > 0) return searchResult.solutions[0];
   }
 
-  for (let i = 0; i < grid.length; i++) if (grid[i] === UNKNOWN) grid[i] = EMPTY;
-  return grid;
+  return fillEmpty(grid);
 }
 
-function solveHuge(puzzle: Puzzle, grid: Int8Array, timeBudgetMs: number): Int8Array {
-  // Huge puzzles (> 4000 cells): lineSolve only, fill with EMPTY
-  const r1 = lineSolve(puzzle, grid, 10000);
-  if (r1.status === 'solved') return grid;
-  if (r1.status === 'contradiction') return grid;
-
+function fillEmpty(grid: Int8Array): Int8Array {
   for (let i = 0; i < grid.length; i++) if (grid[i] === UNKNOWN) grid[i] = EMPTY;
   return grid;
 }
@@ -139,18 +101,17 @@ async function main() {
 
     if (remaining < 1000) break;
 
-    const timeBudget = Math.min(
-      cells > 4000 ? 8000 : cells > 2500 ? 20000 : cells > 1000 ? 15000 : 10000,
-      Math.floor(remaining / Math.max(1, puzzlesLeft))
-    );
+    // Give more time to larger puzzles
+    let timeBudget: number;
+    if (cells > 4000) timeBudget = 10000;
+    else if (cells > 2500) timeBudget = 25000;
+    else if (cells > 1000) timeBudget = 20000;
+    else timeBudget = 15000;
+
+    timeBudget = Math.min(timeBudget, Math.floor(remaining / Math.max(1, puzzlesLeft)));
 
     const initialGrid = new Int8Array(puzzle.width * puzzle.height);
-    let grid: Int8Array;
-
-    if (cells > 4000) grid = solveHuge(puzzle, initialGrid, timeBudget);
-    else if (cells > 2500) grid = solveLarge(puzzle, initialGrid, timeBudget);
-    else if (cells > 1000) grid = solveMedium(puzzle, initialGrid, timeBudget);
-    else grid = solveSmall(puzzle, initialGrid, timeBudget);
+    const grid = solvePuzzle(puzzle, initialGrid, timeBudget, cells);
 
     mkdirSync(join(O, id), { recursive: true });
     writeFileSync(join(O, id, 'solution.txt'), gridText(puzzle, grid));
