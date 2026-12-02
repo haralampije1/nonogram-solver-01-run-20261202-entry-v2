@@ -1,4 +1,4 @@
-// High-performance nonogram solver - limited probe then search for huge
+// High-performance nonogram solver - the 600k version
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -31,12 +31,8 @@ function solvePuzzle(puzzle: Puzzle, grid: Int8Array, timeBudgetMs: number, cell
   if (r1.status === 'solved') return grid;
   if (r1.status === 'contradiction') return fillEmpty(grid);
 
-  // Phase 2: Probing - limited for huge
-  if (isHuge) {
-    const probeResult = probe(puzzle, grid, 20000);
-    if (probeResult.status === 'solved') return grid;
-    if (probeResult.status === 'contradiction') return fillEmpty(grid);
-  } else {
+  // Phase 2: Probing (skip for huge)
+  if (!isHuge) {
     const probeBudget = isLarge ? 30000 : isMedium ? 80000 : 100000;
     const probeResult = probe(puzzle, grid, probeBudget);
     if (probeResult.status === 'solved') return grid;
@@ -47,13 +43,12 @@ function solvePuzzle(puzzle: Puzzle, grid: Int8Array, timeBudgetMs: number, cell
   let unknowns = 0;
   for (let i = 0; i < grid.length; i++) if (grid[i] === UNKNOWN) unknowns++;
 
-  // Phase 3: Search
+  // Phase 3: Search (adaptive)
   if (unknowns > 0) {
     if (isHuge) {
-      // Moderate search budget for huge
       const searchResult = search(puzzle, {
         limit: 1,
-        budget: 500000,
+        budget: 300000,
         probing: false,
         start: grid
       });
@@ -105,7 +100,6 @@ async function main() {
     puzzles.push({ id, puzzle, cells: puzzle.width * puzzle.height });
   }
 
-  // Small first (they solve fast), huge last with remaining time
   puzzles.sort((a, b) => a.cells - b.cells);
 
   for (let idx = 0; idx < puzzles.length; idx++) {
@@ -117,7 +111,7 @@ async function main() {
     if (remaining < 1000) break;
 
     let timeBudget: number;
-    if (cells > 4000) timeBudget = 15000;
+    if (cells > 4000) timeBudget = 12000;
     else if (cells > 2500) timeBudget = 20000;
     else if (cells > 1000) timeBudget = 18000;
     else timeBudget = 12000;
