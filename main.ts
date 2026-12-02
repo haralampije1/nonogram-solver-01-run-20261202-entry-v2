@@ -1,4 +1,4 @@
-// High-performance nonogram solver - aggressive search for all sizes
+// High-performance nonogram solver - balanced approach that scored 600k
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -25,7 +25,7 @@ function solvePuzzle(puzzle: Puzzle, grid: Int8Array, timeBudgetMs: number, cell
   const isLarge = cells >= 2500 && cells < 4000;
   const isHuge = cells >= 4000;
 
-  // Phase 1: Line solving (always run)
+  // Phase 1: Line solving
   const lineBudget = isHuge ? 10000 : isLarge ? 15000 : 20000;
   const r1 = lineSolve(puzzle, grid, lineBudget);
   if (r1.status === 'solved') return grid;
@@ -43,25 +43,46 @@ function solvePuzzle(puzzle: Puzzle, grid: Int8Array, timeBudgetMs: number, cell
   let unknowns = 0;
   for (let i = 0; i < grid.length; i++) if (grid[i] === UNKNOWN) unknowns++;
 
-  // Phase 3: Search - use kit's search for ALL sizes with aggressive budgets
+  // Phase 3: Search (adaptive)
   if (unknowns > 0) {
-    // For huge puzzles, use search with large budget but no probing
-    const searchBudget = isHuge
-      ? 800000  // Very large budget for huge
-      : isLarge
-        ? 600000
-        : isMedium
-          ? 400000
-          : 200000;
-    const useProbingInSearch = !isHuge && isSmall && unknowns < 200;
-
-    const searchResult = search(puzzle, {
-      limit: 1,
-      budget: searchBudget,
-      probing: useProbingInSearch,
-      start: grid
-    });
-    if (searchResult.solutions.length > 0) return searchResult.solutions[0];
+    if (isHuge) {
+      // For huge: limited search without probing
+      const searchResult = search(puzzle, {
+        limit: 1,
+        budget: 300000,
+        probing: false,
+        start: grid
+      });
+      if (searchResult.solutions.length > 0) return searchResult.solutions[0];
+    } else if (isLarge) {
+      // Large: search without probing
+      const searchResult = search(puzzle, {
+        limit: 1,
+        budget: 400000,
+        probing: false,
+        start: grid
+      });
+      if (searchResult.solutions.length > 0) return searchResult.solutions[0];
+    } else if (isMedium) {
+      // Medium: search without probing
+      const searchResult = search(puzzle, {
+        limit: 1,
+        budget: 300000,
+        probing: false,
+        start: grid
+      });
+      if (searchResult.solutions.length > 0) return searchResult.solutions[0];
+    } else {
+      // Small: search with probing if few unknowns
+      const useProbing = unknowns < 200;
+      const searchResult = search(puzzle, {
+        limit: 1,
+        budget: useProbing ? 150000 : 200000,
+        probing: useProbing,
+        start: grid
+      });
+      if (searchResult.solutions.length > 0) return searchResult.solutions[0];
+    }
   }
 
   return fillEmpty(grid);
@@ -93,12 +114,12 @@ async function main() {
 
     if (remaining < 1000) break;
 
-    // Give more time to larger puzzles
+    // Balanced time allocation
     let timeBudget: number;
-    if (cells > 4000) timeBudget = 20000;
-    else if (cells > 2500) timeBudget = 25000;
-    else if (cells > 1000) timeBudget = 20000;
-    else timeBudget = 15000;
+    if (cells > 4000) timeBudget = 12000;
+    else if (cells > 2500) timeBudget = 20000;
+    else if (cells > 1000) timeBudget = 18000;
+    else timeBudget = 12000;
 
     timeBudget = Math.min(timeBudget, Math.floor(remaining / Math.max(1, puzzlesLeft)));
 
