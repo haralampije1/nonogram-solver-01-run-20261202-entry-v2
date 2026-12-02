@@ -8,9 +8,10 @@ import {
   lineSolve,
   probe,
   search,
-  verify,
-  Puzzle
+  verify
 } from './nonogram.mjs';
+
+type Puzzle = ReturnType<typeof makePuzzle>;
 import { readPuzzle, gridText } from './puzzle.mjs';
 
 const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
