@@ -1,4 +1,4 @@
-// High-performance nonogram solver with aggressive search for all sizes
+// High-performance nonogram solver with adaptive strategy per puzzle size
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -11,6 +11,7 @@ import {
   verify
 } from './nonogram.mjs';
 import { readPuzzle, gridText } from './puzzle.mjs';
+import { solveHugeWithVSIDS } from './solver.ts';
 
 type Puzzle = ReturnType<typeof makePuzzle>;
 
@@ -43,33 +44,28 @@ function solvePuzzle(puzzle: Puzzle, grid: Int8Array, timeBudgetMs: number, cell
   let unknowns = 0;
   for (let i = 0; i < grid.length; i++) if (grid[i] === UNKNOWN) unknowns++;
 
-  // Phase 3: Search (aggressive for all but huge)
-  if (unknowns > 0 && !isHuge) {
-    const searchBudget = isLarge
-      ? 500000
-      : isMedium
-        ? 300000
-        : 200000;
-    const useProbingInSearch = isSmall && unknowns < 200;
+  // Phase 3: Search (adaptive per size)
+  if (unknowns > 0) {
+    if (isHuge) {
+      // Use custom VSIDS+CDCL solver for huge puzzles
+      return solveHugeWithVSIDS(puzzle, grid, timeBudgetMs);
+    } else {
+      // Use kit's search for smaller puzzles
+      const searchBudget = isLarge
+        ? 500000
+        : isMedium
+          ? 300000
+          : 200000;
+      const useProbingInSearch = isSmall && unknowns < 200;
 
-    const searchResult = search(puzzle, {
-      limit: 1,
-      budget: searchBudget,
-      probing: useProbingInSearch,
-      start: grid
-    });
-    if (searchResult.solutions.length > 0) return searchResult.solutions[0];
-  }
-
-  // Phase 4: For huge puzzles with few unknowns, try limited search
-  if (isHuge && unknowns > 0 && unknowns < 200) {
-    const searchResult = search(puzzle, {
-      limit: 1,
-      budget: 100000,
-      probing: false,
-      start: grid
-    });
-    if (searchResult.solutions.length > 0) return searchResult.solutions[0];
+      const searchResult = search(puzzle, {
+        limit: 1,
+        budget: searchBudget,
+        probing: useProbingInSearch,
+        start: grid
+      });
+      if (searchResult.solutions.length > 0) return searchResult.solutions[0];
+    }
   }
 
   return fillEmpty(grid);
@@ -103,7 +99,7 @@ async function main() {
 
     // Give more time to larger puzzles
     let timeBudget: number;
-    if (cells > 4000) timeBudget = 10000;
+    if (cells > 4000) timeBudget = 15000;
     else if (cells > 2500) timeBudget = 25000;
     else if (cells > 1000) timeBudget = 20000;
     else timeBudget = 15000;
