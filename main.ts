@@ -11,7 +11,7 @@ import {
   verify
 } from './nonogram.mjs';
 import { readPuzzle, gridText } from './puzzle.mjs';
-import { solveHugeWithVSIDS } from './solver.ts';
+import { solveHugeWithRandomProbing } from './solver.ts';
 
 type Puzzle = ReturnType<typeof makePuzzle>;
 
@@ -47,8 +47,8 @@ function solvePuzzle(puzzle: Puzzle, grid: Int8Array, timeBudgetMs: number, cell
   // Phase 3: Search
   if (unknowns > 0) {
     if (isHuge) {
-      // Use custom VSIDS solver for huge puzzles
-      return solveHugeWithVSIDS(puzzle, grid, timeBudgetMs);
+      // Use random probing for huge puzzles
+      return solveHugeWithRandomProbing(puzzle, grid, timeBudgetMs);
     } else if (isLarge) {
       const searchResult = search(puzzle, {
         limit: 1,
