@@ -1,9 +1,9 @@
 // High-performance nonogram solver with VSIDS + CDCL for huge puzzles
 import {
   UNKNOWN, FILLED, EMPTY,
+  makePuzzle,
   lineSolve,
-  verify,
-  Puzzle
+  verify
 } from './nonogram.mjs';
 
 type Puzzle = ReturnType<typeof makePuzzle>;
