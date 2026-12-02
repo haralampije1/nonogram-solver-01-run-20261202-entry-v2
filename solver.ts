@@ -1,9 +1,10 @@
-// High-performance nonogram solver with VSIDS + CDCL for huge puzzles
+// VSIDS-based nonogram solver for huge puzzles
 import {
   UNKNOWN, FILLED, EMPTY,
   makePuzzle,
   lineSolve,
-  verify
+  verify,
+  Puzzle
 } from './nonogram.mjs';
 
 type Puzzle = ReturnType<typeof makePuzzle>;
@@ -26,18 +27,18 @@ export function solveHugeWithVSIDS(puzzle: Puzzle, initialGrid: Int8Array, timeB
   // VSIDS activity scores
   const activity = new Float64Array(totalCells);
 
-  // Trail of assignments
+  // Trail
   const trail: TrailEntry[] = [];
   const decisionLevels: number[] = [0];
 
-  // Current assignment
+  // Grid
   const grid = initialGrid.slice();
 
   let currentDecisionLevel = 0;
   let conflicts = 0;
   let restarts = 0;
 
-  // Pre-compute line constraints for fast checking
+  // Pre-compute line constraints
   const lineConstraints: {cells: number[], clue: number[]}[] = [];
   for (let y = 0; y < H; y++) {
     const cells: number[] = [];
@@ -71,7 +72,7 @@ export function solveHugeWithVSIDS(puzzle: Puzzle, initialGrid: Int8Array, timeB
         }
       }
     }
-    // Fallback: MRV
+    // Fallback: MRV (line with fewest unknowns)
     if (best === -1 || bestScore === 0) {
       let minUnknowns = Infinity;
       let bestCell = -1;
@@ -94,7 +95,7 @@ export function solveHugeWithVSIDS(puzzle: Puzzle, initialGrid: Int8Array, timeB
     return best;
   }
 
-  function assign(cell: number, value: number, implied: boolean): boolean {
+  function assign(cell: number, value: number): boolean {
     if (grid[cell] !== UNKNOWN) return grid[cell] === value;
     grid[cell] = value;
     trail.push({ cell, value, decisionLevel: currentDecisionLevel });
@@ -121,22 +122,21 @@ export function solveHugeWithVSIDS(puzzle: Puzzle, initialGrid: Int8Array, timeB
   if (initProp === 'solved') return grid;
   if (initProp === 'contradiction') return fillEmpty(grid);
 
-  // CDCL main loop
-  const baseRestartInterval = 50;
+  // CDCL main loop with restarts
+  const baseRestartInterval = 30;
   let restartInterval = baseRestartInterval;
   let conflictsSinceRestart = 0;
 
   while (checkTime()) {
-    // Restart strategy
+    // Restart
     if (conflictsSinceRestart >= restartInterval) {
       restarts++;
       conflictsSinceRestart = 0;
-      restartInterval = Math.min(restartInterval * 1.5, 2000);
+      restartInterval = Math.min(restartInterval * 1.5, 1000);
       decayActivity();
 
-      // Restart: undo all decisions
-      const level0Start = decisionLevels[0];
-      undo(level0Start);
+      // Full restart: undo all
+      undo(decisionLevels[0]);
       currentDecisionLevel = 0;
       decisionLevels.length = 1;
       decisionLevels[0] = trail.length;
@@ -147,7 +147,7 @@ export function solveHugeWithVSIDS(puzzle: Puzzle, initialGrid: Int8Array, timeB
       if (prop === 'contradiction') break;
     }
 
-    // Check if solved
+    // Check solved
     let allAssigned = true;
     for (let i = 0; i < totalCells; i++) {
       if (grid[i] === UNKNOWN) { allAssigned = false; break; }
@@ -170,7 +170,7 @@ export function solveHugeWithVSIDS(puzzle: Puzzle, initialGrid: Int8Array, timeB
       currentDecisionLevel++;
       decisionLevels.push(trail.length);
 
-      if (!assign(varIdx, value, false)) {
+      if (!assign(varIdx, value)) {
         currentDecisionLevel--;
         decisionLevels.pop();
         continue;
@@ -185,7 +185,7 @@ export function solveHugeWithVSIDS(puzzle: Puzzle, initialGrid: Int8Array, timeB
         conflictsSinceRestart++;
         bumpActivity(varIdx);
 
-        // Backtrack to previous level
+        // Backtrack to previous level (chronological for now)
         const backtrackLevel = Math.max(0, currentDecisionLevel - 1);
         const targetSize = decisionLevels[backtrackLevel];
         undo(targetSize);
@@ -199,7 +199,7 @@ export function solveHugeWithVSIDS(puzzle: Puzzle, initialGrid: Int8Array, timeB
     }
 
     if (!valueAssigned) {
-      // Both values failed - backtrack further
+      // Both values led to contradiction - backtrack further
       if (currentDecisionLevel === 0) break;
       currentDecisionLevel--;
       decisionLevels.pop();

@@ -1,4 +1,4 @@
-// High-performance nonogram solver - balanced approach that scored 600k
+// High-performance nonogram solver with VSIDS for huge puzzles
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -11,6 +11,7 @@ import {
   verify
 } from './nonogram.mjs';
 import { readPuzzle, gridText } from './puzzle.mjs';
+import { solveHugeWithVSIDS } from './solver.ts';
 
 type Puzzle = ReturnType<typeof makePuzzle>;
 
@@ -43,19 +44,12 @@ function solvePuzzle(puzzle: Puzzle, grid: Int8Array, timeBudgetMs: number, cell
   let unknowns = 0;
   for (let i = 0; i < grid.length; i++) if (grid[i] === UNKNOWN) unknowns++;
 
-  // Phase 3: Search (adaptive)
+  // Phase 3: Search
   if (unknowns > 0) {
     if (isHuge) {
-      // For huge: limited search without probing
-      const searchResult = search(puzzle, {
-        limit: 1,
-        budget: 300000,
-        probing: false,
-        start: grid
-      });
-      if (searchResult.solutions.length > 0) return searchResult.solutions[0];
+      // Use custom VSIDS solver for huge puzzles
+      return solveHugeWithVSIDS(puzzle, grid, timeBudgetMs);
     } else if (isLarge) {
-      // Large: search without probing
       const searchResult = search(puzzle, {
         limit: 1,
         budget: 400000,
@@ -64,7 +58,6 @@ function solvePuzzle(puzzle: Puzzle, grid: Int8Array, timeBudgetMs: number, cell
       });
       if (searchResult.solutions.length > 0) return searchResult.solutions[0];
     } else if (isMedium) {
-      // Medium: search without probing
       const searchResult = search(puzzle, {
         limit: 1,
         budget: 300000,
@@ -73,7 +66,6 @@ function solvePuzzle(puzzle: Puzzle, grid: Int8Array, timeBudgetMs: number, cell
       });
       if (searchResult.solutions.length > 0) return searchResult.solutions[0];
     } else {
-      // Small: search with probing if few unknowns
       const useProbing = unknowns < 200;
       const searchResult = search(puzzle, {
         limit: 1,
@@ -114,9 +106,8 @@ async function main() {
 
     if (remaining < 1000) break;
 
-    // Balanced time allocation
     let timeBudget: number;
-    if (cells > 4000) timeBudget = 12000;
+    if (cells > 4000) timeBudget = 15000;
     else if (cells > 2500) timeBudget = 20000;
     else if (cells > 1000) timeBudget = 18000;
     else timeBudget = 12000;
