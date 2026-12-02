@@ -1,4 +1,4 @@
-// High-performance nonogram solver - huge puzzles first with large search budget
+// High-performance nonogram solver - limited probe then search for huge
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -31,8 +31,12 @@ function solvePuzzle(puzzle: Puzzle, grid: Int8Array, timeBudgetMs: number, cell
   if (r1.status === 'solved') return grid;
   if (r1.status === 'contradiction') return fillEmpty(grid);
 
-  // Phase 2: Probing (skip for huge)
-  if (!isHuge) {
+  // Phase 2: Probing - limited for huge
+  if (isHuge) {
+    const probeResult = probe(puzzle, grid, 20000);
+    if (probeResult.status === 'solved') return grid;
+    if (probeResult.status === 'contradiction') return fillEmpty(grid);
+  } else {
     const probeBudget = isLarge ? 30000 : isMedium ? 80000 : 100000;
     const probeResult = probe(puzzle, grid, probeBudget);
     if (probeResult.status === 'solved') return grid;
@@ -46,15 +50,7 @@ function solvePuzzle(puzzle: Puzzle, grid: Int8Array, timeBudgetMs: number, cell
   // Phase 3: Search
   if (unknowns > 0) {
     if (isHuge) {
-      // Use kit's search with very large budget for huge puzzles
-      const searchResult = search(puzzle, {
-        limit: 1,
-        budget: 2000000,  // Very large budget
-        probing: false,
-        start: grid
-      });
-      if (searchResult.solutions.length > 0) return searchResult.solutions[0];
-    } else if (isLarge) {
+      // Moderate search budget for huge
       const searchResult = search(puzzle, {
         limit: 1,
         budget: 500000,
@@ -62,10 +58,18 @@ function solvePuzzle(puzzle: Puzzle, grid: Int8Array, timeBudgetMs: number, cell
         start: grid
       });
       if (searchResult.solutions.length > 0) return searchResult.solutions[0];
-    } else if (isMedium) {
+    } else if (isLarge) {
       const searchResult = search(puzzle, {
         limit: 1,
         budget: 400000,
+        probing: false,
+        start: grid
+      });
+      if (searchResult.solutions.length > 0) return searchResult.solutions[0];
+    } else if (isMedium) {
+      const searchResult = search(puzzle, {
+        limit: 1,
+        budget: 300000,
         probing: false,
         start: grid
       });
@@ -101,8 +105,8 @@ async function main() {
     puzzles.push({ id, puzzle, cells: puzzle.width * puzzle.height });
   }
 
-  // Process HUGE puzzles FIRST when time budget is largest
-  puzzles.sort((a, b) => b.cells - a.cells);
+  // Small first (they solve fast), huge last with remaining time
+  puzzles.sort((a, b) => a.cells - b.cells);
 
   for (let idx = 0; idx < puzzles.length; idx++) {
     const { id, puzzle, cells } = puzzles[idx];
@@ -112,9 +116,8 @@ async function main() {
 
     if (remaining < 1000) break;
 
-    // Give huge puzzles most time
     let timeBudget: number;
-    if (cells > 4000) timeBudget = 25000;
+    if (cells > 4000) timeBudget = 15000;
     else if (cells > 2500) timeBudget = 20000;
     else if (cells > 1000) timeBudget = 18000;
     else timeBudget = 12000;
