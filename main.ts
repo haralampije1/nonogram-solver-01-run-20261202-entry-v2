@@ -1,4 +1,4 @@
-// High-performance nonogram solver with VSIDS for huge puzzles
+// High-performance nonogram solver - huge puzzles first with large search budget
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -11,7 +11,6 @@ import {
   verify
 } from './nonogram.mjs';
 import { readPuzzle, gridText } from './puzzle.mjs';
-import { solveHugeWithRandomProbing } from './solver.ts';
 
 type Puzzle = ReturnType<typeof makePuzzle>;
 
@@ -47,12 +46,18 @@ function solvePuzzle(puzzle: Puzzle, grid: Int8Array, timeBudgetMs: number, cell
   // Phase 3: Search
   if (unknowns > 0) {
     if (isHuge) {
-      // Use random probing for huge puzzles
-      return solveHugeWithRandomProbing(puzzle, grid, timeBudgetMs);
+      // Use kit's search with very large budget for huge puzzles
+      const searchResult = search(puzzle, {
+        limit: 1,
+        budget: 2000000,  // Very large budget
+        probing: false,
+        start: grid
+      });
+      if (searchResult.solutions.length > 0) return searchResult.solutions[0];
     } else if (isLarge) {
       const searchResult = search(puzzle, {
         limit: 1,
-        budget: 400000,
+        budget: 500000,
         probing: false,
         start: grid
       });
@@ -60,7 +65,7 @@ function solvePuzzle(puzzle: Puzzle, grid: Int8Array, timeBudgetMs: number, cell
     } else if (isMedium) {
       const searchResult = search(puzzle, {
         limit: 1,
-        budget: 300000,
+        budget: 400000,
         probing: false,
         start: grid
       });
@@ -96,7 +101,8 @@ async function main() {
     puzzles.push({ id, puzzle, cells: puzzle.width * puzzle.height });
   }
 
-  puzzles.sort((a, b) => a.cells - b.cells);
+  // Process HUGE puzzles FIRST when time budget is largest
+  puzzles.sort((a, b) => b.cells - a.cells);
 
   for (let idx = 0; idx < puzzles.length; idx++) {
     const { id, puzzle, cells } = puzzles[idx];
@@ -106,8 +112,9 @@ async function main() {
 
     if (remaining < 1000) break;
 
+    // Give huge puzzles most time
     let timeBudget: number;
-    if (cells > 4000) timeBudget = 15000;
+    if (cells > 4000) timeBudget = 25000;
     else if (cells > 2500) timeBudget = 20000;
     else if (cells > 1000) timeBudget = 18000;
     else timeBudget = 12000;
